@@ -1,0 +1,1309 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>고등학교 기하 - 삼수선의 정리 3D 시뮬레이션</title>
+    <!-- 디자인을 깔끔하게 만들어주는 Tailwind CSS 불러오기 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 3D 입체 도형을 그려주는 Three.js 라이브러리 불러오기 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- 마우스 및 터치로 3D 화면을 쉽게 회전/확대할 수 있게 돕는 OrbitControls 불러오기 -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <!-- 깔끔한 한글 폰트(Noto Sans KR) 불러오기 -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background-color: #f8fafc;
+            color: #1e293b;
+            overflow-x: hidden;
+        }
+        /* 3D 캔버스 컨테이너 스타일 */
+        #canvas-container, #real-canvas-container {
+            position: relative;
+            width: 100%;
+            height: 450px;
+            background: radial-gradient(circle at center, #ffffff 0%, #e2e8f0 100%);
+            border-radius: 1rem;
+            overflow: hidden;
+            box-shadow: inset 0 2px 6px rgba(0,0,0,0.06);
+            touch-action: none; /* 모바일/태블릿에서 3D 회전 시 화면 스크롤 방지 */
+        }
+        @media (min-width: 1024px) {
+            #canvas-container, #real-canvas-container {
+                height: 540px;
+            }
+        }
+        /* 3D 공간 위에 떠 있는 점 이름(P, O, H, l, α) 라벨 스타일 */
+        .label-3d {
+            position: absolute;
+            font-weight: 700;
+            font-size: 15px;
+            padding: 2px 7px;
+            border-radius: 6px;
+            background-color: rgba(255, 255, 255, 0.88);
+            box-shadow: 0 2px 4px rgba(0,0,0,0.12);
+            pointer-events: none;
+            transform: translate(-50%, -50%);
+            transition: opacity 0.2s;
+            user-select: none;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- 상단 헤더 영역 -->
+    <header class="bg-indigo-700 text-white shadow-md">
+        <div class="max-w-7xl mx-auto px-4 py-4 sm:px-6 flex flex-col sm:flex-row justify-between items-center gap-2">
+            <div>
+            <div class="flex flex-wrap gap-1.5 bg-indigo-800/60 p-1 rounded-xl">
+                <button id="tab-sim" onclick="switchTab('sim')" class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold bg-white text-indigo-800 shadow transition">
+                    1. 3D 원리 시뮬레이션
+                </button>
+                <button id="tab-real" onclick="switchTab('real')" class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold text-indigo-100 hover:bg-indigo-700 transition">
+                    2. 실생활 3D 탐구 문제
+                </button>
+                <button id="tab-quiz" onclick="switchTab('quiz')" class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold text-indigo-100 hover:bg-indigo-700 transition">
+                    3. 개념 확인 퀴즈
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 메인 콘텐츠 영역 -->
+    <main class="flex-grow max-w-7xl w-full mx-auto px-4 py-6 sm:px-6">
+        
+        <!-- [화면 1] 3D 시뮬레이션 탭 -->
+        <section id="section-sim" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- 왼쪽: 3D 뷰어 및 시점 컨트롤 (7칸) -->
+            <div class="lg:col-span-7 flex flex-col gap-3">
+                <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                        <span class="text-sm font-bold text-slate-700 flex items-center gap-1.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span>
+                            마우스 드래그(손가락 터치)로 360° 회전 / 휠(두 손가락)로 확대
+                        </span>
+                        <!-- 빠른 시점 전환 버튼 -->
+                        <div class="flex flex-wrap gap-1.5">
+                            <button onclick="setCameraView('default')" class="px-3 py-1.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg border border-slate-300 transition">
+                                입체 기본 시점
+                            </button>
+                            <button onclick="setCameraView('top')" class="px-3 py-1.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg border border-slate-300 transition">
+                                위에서 보기 (평면 α)
+                            </button>
+                            <button onclick="setCameraView('front')" class="px-3 py-1.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg border border-slate-300 transition">
+                                정면에서 보기
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 3D 캔버스가 그려지는 곳 -->
+                    <div id="canvas-container">
+                        <!-- 3D 좌표에 맞춰 움직이는 텍스트 라벨들 -->
+                        <div id="label-P" class="label-3d text-rose-600 border border-rose-200">점 P</div>
+                        <div id="label-O" class="label-3d text-blue-600 border border-blue-200">점 O</div>
+                        <div id="label-H" class="label-3d text-emerald-700 border border-emerald-200">점 H</div>
+                        <div id="label-l" class="label-3d text-amber-700 border border-amber-200">직선 l</div>
+                        <div id="label-alpha" class="label-3d text-slate-600 border border-slate-300">평면 α</div>
+                    </div>
+
+                    <!-- 하단 시각화 옵션 바 -->
+                    <div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                        <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                            <input type="checkbox" id="toggle-triangle" checked onchange="updateVisuals()" class="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500">
+                            <span class="text-sm font-medium text-slate-700">직각삼각형 △POH 면 색칠하기</span>
+                        </label>
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs font-medium text-slate-500">점 H 위치 이동:</span>
+                            <input type="range" id="slider-h" min="-1.8" max="1.8" step="0.1" value="0" oninput="updateHPosition(this.value)" class="w-28 sm:w-36 accent-indigo-600 cursor-pointer">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 오른쪽: 학습 제어 패널 및 원리 설명 (5칸) -->
+            <div class="lg:col-span-5 flex flex-col gap-4">
+                
+                <!-- 1단계: 교과서 3가지 경우(Case) 선택 -->
+                <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+                    <h2 class="text-base font-bold text-slate-800 mb-1">방법 A. 삼수선의 정리 3가지 유형 선택</h2>
+                    <p class="text-xs text-slate-500 mb-3">유형을 누르면 가정(파란색)과 결론(빨간색)이 자동으로 설정됩니다.</p>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button id="btn-case1" onclick="selectCase(1)" class="case-btn py-2.5 px-2 rounded-xl border-2 font-bold text-sm transition text-center">
+                            경우 ①<br><span class="text-xs font-normal">PO⊥α, OH⊥l</span>
+                        </button>
+                        <button id="btn-case2" onclick="selectCase(2)" class="case-btn py-2.5 px-2 rounded-xl border-2 font-bold text-sm transition text-center">
+                            경우 ②<br><span class="text-xs font-normal">PO⊥α, PH⊥l</span>
+                        </button>
+                        <button id="btn-case3" onclick="selectCase(3)" class="case-btn py-2.5 px-2 rounded-xl border-2 font-bold text-sm transition text-center">
+                            경우 ③<br><span class="text-xs font-normal">PH⊥l, OH⊥l, PO⊥OH</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 2단계: 수직 조건 직접 선택하기 (2개를 고르면 나머지 1개 자동 도출) -->
+                <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+                    <div class="flex justify-between items-center mb-1">
+                        <h2 class="text-base font-bold text-slate-800">방법 B. 수직 조건 직접 조합하기</h2>
+                        <button onclick="resetConditions()" class="text-xs text-indigo-600 hover:underline font-semibold">조건 초기화</button>
+                    </div>
+                    <p class="text-xs text-slate-500 mb-3">아래 세 수직 조건 중 <strong>두 가지</strong>를 선택해 보세요.</p>
+
+                    <div class="space-y-2.5">
+                        <!-- 조건 1: PO ⊥ α -->
+                        <div id="cond-box-1" onclick="toggleCondition(1)" class="p-3.5 rounded-xl border-2 border-slate-200 cursor-pointer transition flex items-center justify-between hover:bg-slate-50">
+                            <div>
+                                <div class="font-bold text-sm text-slate-800">조건 1: <span class="font-mono text-indigo-700">PO ⊥ α</span></div>
+                                <div class="text-xs text-slate-500">선분 PO가 평면 α에 수직이다.</div>
+                            </div>
+                            <span id="badge-1" class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-500">미선택</span>
+                        </div>
+
+                        <!-- 조건 2: OH ⊥ l -->
+                        <div id="cond-box-2" onclick="toggleCondition(2)" class="p-3.5 rounded-xl border-2 border-slate-200 cursor-pointer transition flex items-center justify-between hover:bg-slate-50">
+                            <div>
+                                <div class="font-bold text-sm text-slate-800">조건 2: <span class="font-mono text-indigo-700">OH ⊥ l</span></div>
+                                <div class="text-xs text-slate-500">평면 위의 선분 OH가 직선 l에 수직이다.</div>
+                            </div>
+                            <span id="badge-2" class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-500">미선택</span>
+                        </div>
+
+                        <!-- 조건 3: PH ⊥ l -->
+                        <div id="cond-box-3" onclick="toggleCondition(3)" class="p-3.5 rounded-xl border-2 border-slate-200 cursor-pointer transition flex items-center justify-between hover:bg-slate-50">
+                            <div>
+                                <div class="font-bold text-sm text-slate-800">조건 3: <span class="font-mono text-indigo-700">PH ⊥ l</span></div>
+                                <div class="text-xs text-slate-500">선분 PH가 직선 l에 수직이다.</div>
+                            </div>
+                            <span id="badge-3" class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-500">미선택</span>
+                        </div>
+                    </div>
+
+                    <!-- 경우 3 전용 추가 조건 안내 -->
+                    <div id="case3-note" class="hidden mt-3 p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
+                        ※ <strong>주의 (경우 ③):</strong> <span class="font-mono">PH ⊥ l</span> 이고 <span class="font-mono">OH ⊥ l</span> 일 때는 추가로 <strong><span class="font-mono">PO ⊥ OH</span></strong> 조건이 있어야 <span class="font-mono">PO ⊥ α</span> 가 성립합니다!
+                    </div>
+                </div>
+
+                <!-- 3단계: 실시간 논리 증명 및 해설 카드 -->
+                <div id="explanation-card" class="bg-indigo-50 p-5 rounded-2xl border border-indigo-200 shadow-sm">
+                    <h3 id="exp-title" class="font-bold text-indigo-900 text-base mb-1.5">수직 조건 2개를 선택해 주세요</h3>
+                    <p id="exp-desc" class="text-sm text-indigo-800 leading-relaxed">
+                        왼쪽에서 유형 버튼을 누르거나, 위의 조건 카드 중 두 개를 클릭하면 나머지 한 선분이 수직이 되는 이유를 3D 도형과 함께 확인할 수 있습니다.
+                    </p>
+                </div>
+
+            </div>
+        </section>
+
+        <!-- [화면 2] 실생활 3D 탐구 문제 탭 -->
+        <section id="section-real" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- 왼쪽: 실생활 3D 뷰어 (7칸) -->
+            <div class="lg:col-span-7 flex flex-col gap-3">
+                <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
+                    <!-- 사례 선택 탭 버튼 -->
+                    <div class="grid grid-cols-3 gap-2 mb-3">
+                        <button id="real-btn-0" onclick="loadRealScene(0)" class="py-2 px-2 rounded-xl border-2 border-indigo-600 bg-indigo-50 text-indigo-900 font-bold text-xs sm:text-sm transition">
+                            사례 1. 건축 지붕
+                        </button>
+                        <button id="real-btn-1" onclick="loadRealScene(1)" class="py-2 px-2 rounded-xl border-2 border-slate-200 bg-white text-slate-600 hover:bg-slate-50 font-bold text-xs sm:text-sm transition">
+                            사례 2. 체육관 조명
+                        </button>
+                        <button id="real-btn-2" onclick="loadRealScene(2)" class="py-2 px-2 rounded-xl border-2 border-slate-200 bg-white text-slate-600 hover:bg-slate-50 font-bold text-xs sm:text-sm transition">
+                            사례 3. 벽면 사다리
+                        </button>
+                    </div>
+
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-2">
+                        <span class="text-xs font-bold text-slate-600 flex items-center gap-1.5">
+                            <span class="w-2 h-2 rounded-full bg-amber-500 inline-block"></span>
+                            3D 모델을 회전시켜 수직이 되는 부분을 직접 관찰해 보세요!
+                        </span>
+                        <div class="flex gap-1.5">
+                            <button onclick="setRealCamera('default')" class="px-2.5 py-1 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg border border-slate-300">
+                                입체 보기
+                            </button>
+                            <button onclick="setRealCamera('top')" class="px-2.5 py-1 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg border border-slate-300">
+                                위에서 관찰
+                            </button>
+                            <button onclick="setRealCamera('side')" class="px-2.5 py-1 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg border border-slate-300">
+                                옆에서 관찰
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 실생활 3D 캔버스 -->
+                    <div id="real-canvas-container">
+                        <div id="rlabel-P" class="label-3d text-rose-600 border border-rose-200">점 P</div>
+                        <div id="rlabel-O" class="label-3d text-blue-600 border border-blue-200">점 O</div>
+                        <div id="rlabel-H" class="label-3d text-emerald-700 border border-emerald-200">점 H</div>
+                        <div id="rlabel-l" class="label-3d text-amber-700 border border-amber-200">직선 l</div>
+                    </div>
+
+                    <!-- 정답 확인 시 삼수선 보조 기호 켜기/끄기 -->
+                    <div class="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between">
+                        <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                            <input type="checkbox" id="toggle-real-hint" onchange="toggleRealGeometryHint()" class="w-4 h-4 text-indigo-600 rounded">
+                            <span class="text-xs sm:text-sm font-medium text-slate-700">기하학적 수직 보조 기호(직각 표시) 보기</span>
+                        </label>
+                        <span class="text-xs text-slate-400">수식 없이 눈으로 관찰하기</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 오른쪽: 실생활 상황 설명 및 관찰 문제 (5칸) -->
+            <div class="lg:col-span-5 flex flex-col gap-4">
+                <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200">
+                    <span id="real-tag" class="inline-block px-2.5 py-1 bg-amber-100 text-amber-800 text-xs font-bold rounded-full mb-2">
+                        생활 속 기하 탐구 1 / 3
+                    </span>
+                    <h2 id="real-title" class="text-lg font-bold text-slate-800 mb-2">건축물 지붕의 빗물받이 설계</h2>
+                    <p id="real-story" class="text-sm text-slate-600 leading-relaxed bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+                        상황 설명이 여기에 표시됩니다.
+                    </p>
+                </div>
+
+                <!-- 관찰 문제 카드 -->
+                <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex-grow flex flex-col justify-between">
+                    <div>
+                        <h3 id="real-question" class="font-bold text-slate-800 text-base mb-3 leading-snug">
+                            문제 질문이 여기에 표시됩니다.
+                        </h3>
+                        <div id="real-options" class="space-y-2.5">
+                            <!-- 보기 버튼들이 JS로 삽입됨 -->
+                        </div>
+                    </div>
+
+                    <!-- 즉시 피드백 및 해설 영역 -->
+                    <div id="real-feedback" class="hidden mt-4 p-4 rounded-xl text-sm leading-relaxed"></div>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- [화면 3] 개념 확인 퀴즈 탭 -->
+        <section id="section-quiz" class="hidden max-w-3xl mx-auto">
+            <div class="bg-white p-6 sm:p-8 rounded-2xl shadow-sm border border-slate-200">
+                <div class="flex justify-between items-center mb-6 pb-4 border-b border-slate-100">
+                    <div>
+                        <h2 class="text-xl font-bold text-slate-800">삼수선의 정리 개념 확인 퀴즈</h2>
+                        <p class="text-sm text-slate-500 mt-0.5">3D 시뮬레이션에서 관찰한 내용을 바탕으로 문제를 풀어보세요.</p>
+                    </div>
+                    <span id="quiz-score-badge" class="px-3.5 py-1.5 bg-indigo-100 text-indigo-800 font-bold rounded-xl text-sm">
+                        진행: 0 / 3 완료
+                    </span>
+                </div>
+
+                <!-- 퀴즈 문항들이 렌더링되는 영역 -->
+                <div id="quiz-container" class="space-y-8"></div>
+
+                <!-- 전체 결과 요약 및 초기화 버튼 -->
+                <div class="mt-8 pt-6 border-t border-slate-200 flex flex-col sm:flex-row justify-between items-center gap-4">
+                    <div id="quiz-summary-msg" class="text-sm font-medium text-slate-600">
+                        모든 문항의 보기를 선택하면 즉시 정답과 해설이 표시됩니다.
+                    </div>
+                    <button onclick="resetQuiz()" class="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white text-sm font-bold rounded-xl transition">
+                        퀴즈 다시 풀기
+                    </button>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- 하단 푸터 -->
+    <footer class="bg-slate-100 border-t border-slate-200 py-4 text-center text-xs text-slate-500">
+        고등학교 기하 학습용 웹 애플리케이션 · 브라우저에서 별도 설치 없이 실행됩니다.
+    </footer>
+
+    <script>
+        /* ============================================================================
+         * [영역 1] 학습 데이터 기록 모듈 (추후 구글 스프레드시트/백엔드 연동용 구조)
+         * - 현재는 외부 서버 연결 없이 브라우저 메모리(learningLog)에만 기록합니다.
+         * - 추후 Google Apps Script 웹 앱 URL 등을 연결할 때 이 객체의 함수만 수정하면 됩니다.
+         * ============================================================================ */
+        const LearningDataTracker = {
+            sessionId: 'STU-' + Math.random().toString(36).substring(2, 8).toUpperCase(),
+            startTime: Date.now(),
+            exploredCases: new Set(), // 학생이 확인한 삼수선의 정리 유형 (1, 2, 3)
+            quizRecords: {},          // 문항별 정오답 및 시도 횟수 기록
+
+            // 시뮬레이션 유형 확인 기록
+            logCaseExplored(caseNumber) {
+                if (!caseNumber) return;
+                this.exploredCases.add(caseNumber);
+                this._debugPrint('유형 탐구 기록', {
+                    exploredCases: Array.from(this.exploredCases)
+                });
+            },
+
+            // 퀴즈 응답 기록
+            logQuizAttempt(questionIndex, selectedOption, isCorrect) {
+                if (!this.quizRecords[questionIndex]) {
+                    this.quizRecords[questionIndex] = { attempts: 0, solved: false, lastChoice: null };
+                }
+                this.quizRecords[questionIndex].attempts += 1;
+                this.quizRecords[questionIndex].lastChoice = selectedOption;
+                if (isCorrect) {
+                    this.quizRecords[questionIndex].solved = true;
+                }
+                this._debugPrint('퀴즈 풀이 기록', {
+                    questionIndex: questionIndex + 1,
+                    isCorrect,
+                    attempts: this.quizRecords[questionIndex].attempts,
+                    elapsedSeconds: Math.round((Date.now() - this.startTime) / 1000)
+                });
+            },
+
+            // 추후 스프레드시트 전송을 위한 데이터 요약 포맷 반환 함수
+            exportSummaryPayload() {
+                return {
+                    sessionId: this.sessionId,
+                    exploredCases: Array.from(this.exploredCases),
+                    quizRecords: this.quizRecords,
+                    totalDurationSec: Math.round((Date.now() - this.startTime) / 1000),
+                    timestamp: new Date().toISOString()
+                };
+            },
+
+            _debugPrint(action, data) {
+                // 개발자 도구 콘솔에서 데이터 흐름을 확인할 수 있도록 출력 (학생 화면엔 방해되지 않음)
+                console.log(`[학습로그 - ${action}]`, data);
+            }
+        };
+
+
+        /* ============================================================================
+         * [영역 2] 화면 전환 및 퀴즈 로직
+         * ============================================================================ */
+        function switchTab(tabName) {
+            const simSection = document.getElementById('section-sim');
+            const realSection = document.getElementById('section-real');
+            const quizSection = document.getElementById('section-quiz');
+
+            const tabSimBtn = document.getElementById('tab-sim');
+            const tabRealBtn = document.getElementById('tab-real');
+            const tabQuizBtn = document.getElementById('tab-quiz');
+
+            const activeClass = 'px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold bg-white text-indigo-800 shadow transition';
+            const inactiveClass = 'px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold text-indigo-100 hover:bg-indigo-700 transition';
+
+            simSection.classList.add('hidden');
+            realSection.classList.add('hidden');
+            quizSection.classList.add('hidden');
+
+            tabSimBtn.className = inactiveClass;
+            tabRealBtn.className = inactiveClass;
+            tabQuizBtn.className = inactiveClass;
+
+            if (tabName === 'sim') {
+                simSection.classList.remove('hidden');
+                tabSimBtn.className = activeClass;
+                onWindowResize();
+            } else if (tabName === 'real') {
+                realSection.classList.remove('hidden');
+                tabRealBtn.className = activeClass;
+                if (!realInitialized) {
+                    initReal3D();
+                } else {
+                    onRealWindowResize();
+                }
+            } else {
+                quizSection.classList.remove('hidden');
+                tabQuizBtn.className = activeClass;
+            }
+        }
+
+        // 개념 확인 퀴즈 데이터
+        const quizData = [
+            {
+                question: "1. 평면 α 위에 있지 않은 점 P에서 평면 α에 내린 수선의 발을 O, 점 O에서 평면 α 위의 직선 l에 내린 수선의 발을 H라 할 때, 반드시 성립하는 것은?",
+                options: [
+                    "PH ⊥ l",
+                    "PO ⊥ l 이지만 PH 와 l 은 수직이 아니다",
+                    "OH = PH",
+                    "직선 l 은 평면 POH 와 평행하다"
+                ],
+                answer: 0,
+                explanation: "삼수선의 정리 ①번입니다! PO ⊥ α 이고 OH ⊥ l 이면, 직선 l 은 두 직선 PO, OH 를 포함하는 평면 POH 와 수직이므로 평면 위의 선분 PH 와도 수직(PH ⊥ l)이 됩니다."
+            },
+            {
+                question: "2. 삼수선의 정리에서 점 P, O, H 가 만드는 삼각형 △POH 에 대한 설명으로 옳은 것은? (단, PO ⊥ α, OH ⊥ l)",
+                options: [
+                    "∠PHO = 90° 인 직각삼각형이다.",
+                    "∠POH = 90° 인 직각삼각형이므로 피타고라스 정리 PH² = PO² + OH² 이 성립한다.",
+                    "∠OPH = 90° 인 직각삼각형이다.",
+                    "항상 정삼각형이 된다."
+                ],
+                answer: 1,
+                explanation: "PO ⊥ α 이므로 평면 α 위의 모든 직선(선분 OH 포함)과 PO 는 수직입니다. 따라서 ∠POH = 90° 인 직각삼각형이 되며, 입체도형에서 선분의 길이를 구할 때 피타고라스 정리를 핵심적으로 사용합니다."
+            },
+            {
+                question: "3. 평면 α 밖의 점 P에서 직선 l 에 내린 수선의 발을 H, 평면 α 위의 점 O에 대하여 OH ⊥ l 일 때, PO ⊥ α 가 성립하기 위해 추가로 필요한 조건은?",
+                options: [
+                    "PH = OH",
+                    "PO ⊥ OH",
+                    "직선 l 과 선분 PO 가 만난다",
+                    "추가 조건 없이 항상 성립한다"
+                ],
+                answer: 1,
+                explanation: "삼수선의 정리 ③번입니다! PH ⊥ l 이고 OH ⊥ l 이면 직선 l ⊥ 평면 POH 이므로 l ⊥ PO 가 됩니다. 여기에 평면 α 위의 또 다른 직선 OH 와 수직이라는 조건(PO ⊥ OH)이 추가되어야 PO ⊥ α 가 보장됩니다."
+            }
+        ];
+
+        let userAnswers = [null, null, null];
+
+        function renderQuiz() {
+            const container = document.getElementById('quiz-container');
+            container.innerHTML = '';
+
+            quizData.forEach((q, qIdx) => {
+                const selected = userAnswers[qIdx];
+                const isAnswered = selected !== null;
+                const isCorrect = selected === q.answer;
+
+                const qCard = document.createElement('div');
+                qCard.className = 'p-5 rounded-2xl bg-slate-50 border border-slate-200';
+
+                let optionsHtml = '';
+                q.options.forEach((opt, oIdx) => {
+                    let btnStyle = 'bg-white border-slate-300 text-slate-700 hover:bg-indigo-50 hover:border-indigo-300';
+                    if (isAnswered) {
+                        if (oIdx === q.answer) {
+                            btnStyle = 'bg-emerald-50 border-emerald-500 text-emerald-900 font-bold ring-2 ring-emerald-200';
+                        } else if (oIdx === selected && !isCorrect) {
+                            btnStyle = 'bg-rose-50 border-rose-500 text-rose-900 font-bold';
+                        } else {
+                            btnStyle = 'bg-white border-slate-200 text-slate-400';
+                        }
+                    }
+
+                    optionsHtml += `
+                        <button onclick="selectQuizOption(${qIdx}, ${oIdx})" 
+                                class="w-full text-left p-3.5 rounded-xl border-2 text-sm transition flex items-center gap-3 ${btnStyle}">
+                            <span class="w-6 h-6 rounded-full border flex items-center justify-center text-xs font-bold shrink-0">
+                                ${oIdx + 1}
+                            </span>
+                            <span>${opt}</span>
+                        </button>
+                    `;
+                });
+
+                let feedbackHtml = '';
+                if (isAnswered) {
+                    feedbackHtml = `
+                        <div class="mt-4 p-4 rounded-xl text-sm leading-relaxed ${isCorrect ? 'bg-emerald-100/80 text-emerald-900 border border-emerald-300' : 'bg-rose-100/80 text-rose-900 border border-rose-300'}">
+                            <div class="font-bold mb-1">${isCorrect ? '✅ 정답입니다!' : '❌ 다시 한번 생각해 보세요!'}</div>
+                            <div>${q.explanation}</div>
+                        </div>
+                    `;
+                }
+
+                qCard.innerHTML = `
+                    <h3 class="font-bold text-slate-800 text-base mb-3 leading-snug">${q.question}</h3>
+                    <div class="space-y-2">${optionsHtml}</div>
+                    ${feedbackHtml}
+                `;
+                container.appendChild(qCard);
+            });
+
+            updateQuizProgress();
+        }
+
+        function selectQuizOption(qIdx, oIdx) {
+            userAnswers[qIdx] = oIdx;
+            const isCorrect = (oIdx === quizData[qIdx].answer);
+            LearningDataTracker.logQuizAttempt(qIdx, oIdx, isCorrect);
+            renderQuiz();
+        }
+
+        function updateQuizProgress() {
+            const answeredCount = userAnswers.filter(a => a !== null).length;
+            const correctCount = userAnswers.filter((a, idx) => a === quizData[idx].answer).length;
+            document.getElementById('quiz-score-badge').textContent = `진행: ${answeredCount} / ${quizData.length} 완료`;
+
+            const summaryMsg = document.getElementById('quiz-summary-msg');
+            if (answeredCount === quizData.length) {
+                summaryMsg.innerHTML = `<span class="text-indigo-700 font-bold">학습 완료! 총 ${quizData.length}문제 중 ${correctCount}문제를 맞혔습니다.</span>`;
+            } else {
+                summaryMsg.textContent = '모든 문항의 보기를 선택하면 즉시 정답과 해설이 표시됩니다.';
+            }
+        }
+
+        function resetQuiz() {
+            userAnswers = [null, null, null];
+            renderQuiz();
+        }
+
+
+        /* ============================================================================
+         * [영역 3] Three.js 기반 3D 입체 기하 시뮬레이션 엔진
+         * ============================================================================ */
+        let scene, camera, renderer, controls;
+        let pointP, pointO, pointH;
+        let linePO, lineOH, linePH, lineL;
+        let triangleMesh;
+        let rightAnglePO_Alpha, rightAngleOH_L, rightAnglePH_L;
+
+        // 기하학적 좌표 설정 (평면 α는 y = 0 인 XZ 평면)
+        const posO = new THREE.Vector3(-0.8, 0, -0.5); // 평면 α 위의 점 O
+        const posP = new THREE.Vector3(-0.8, 2.4, -0.5); // 점 O 바로 위 공간의 점 P (PO ⊥ α)
+        const lineLZ = 1.6; // 직선 l 의 z좌표 (x축과 평행한 직선 z = 1.6)
+        let posH = new THREE.Vector3(-0.8, 0, lineLZ); // 직선 l 위의 점 H (기본값은 OH ⊥ l 인 위치 x = -0.8)
+
+        // 현재 선택된 조건 상태 (배열에 최대 2개까지 조건 번호 1, 2, 3 저장)
+        let selectedConditions = [];
+        let activeCase = null;
+
+        function init3D() {
+            const container = document.getElementById('canvas-container');
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+
+            // 1. 장면(Scene) 생성
+            scene = new THREE.Scene();
+
+            // 2. 카메라(Camera) 생성
+            camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
+            camera.position.set(4.5, 3.8, 5.2);
+
+            // 3. 렌더러(Renderer) 생성
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(width, height);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.appendChild(renderer.domElement);
+
+            // 4. 마우스/터치 회전 컨트롤(OrbitControls)
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.07;
+            controls.target.set(-0.3, 0.8, 0.5);
+            controls.minDistance = 3;
+            controls.maxDistance = 15;
+
+            // 5. 조명 설정
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.75);
+            scene.add(ambientLight);
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.6);
+            dirLight.position.set(5, 10, 7);
+            scene.add(dirLight);
+
+            // 6. 평면 α (반투명한 하늘색 판 + 격자 무늬)
+            const planeGeo = new THREE.PlaneGeometry(7.5, 6.5);
+            const planeMat = new THREE.MeshPhongMaterial({
+                color: 0xcbd5e1,
+                transparent: true,
+                opacity: 0.45,
+                side: THREE.DoubleSide
+            });
+            const planeMesh = new THREE.Mesh(planeGeo, planeMat);
+            planeMesh.rotation.x = -Math.PI / 2;
+            planeMesh.position.set(0, -0.01, 0.4);
+            scene.add(planeMesh);
+
+            // 평면 테두리선
+            const edges = new THREE.EdgesGeometry(planeGeo);
+            const planeBorder = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x94a3b8 }));
+            planeBorder.rotation.x = -Math.PI / 2;
+            planeBorder.position.set(0, 0, 0.4);
+            scene.add(planeBorder);
+
+            // 7. 직선 l (평면 α 위의 굵은 주황색 선)
+            lineL = createCylinderLine(new THREE.Vector3(-3.4, 0.01, lineLZ), new THREE.Vector3(3.4, 0.01, lineLZ), 0.035, 0xd97706);
+            scene.add(lineL);
+
+            // 8. 점 P, O, H 구체 생성
+            pointP = createPointSphere(posP, 0xe11d48); // 빨강
+            pointO = createPointSphere(posO, 0x2563eb); // 파랑
+            pointH = createPointSphere(posH, 0x059669); // 초록
+            scene.add(pointP, pointO, pointH);
+
+            // 9. 세 선분 PO, OH, PH 생성
+            linePO = createCylinderLine(posP, posO, 0.03, 0x475569);
+            lineOH = createCylinderLine(posO, posH, 0.03, 0x475569);
+            linePH = createCylinderLine(posP, posH, 0.03, 0x475569);
+            scene.add(linePO, lineOH, linePH);
+
+            // 10. 직각삼각형 △POH 반투명 면 생성
+            const triGeo = new THREE.BufferGeometry();
+            const vertices = new Float32Array([
+                posP.x, posP.y, posP.z,
+                posO.x, posO.y, posO.z,
+                posH.x, posH.y, posH.z
+            ]);
+            triGeo.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+            const triMat = new THREE.MeshBasicMaterial({
+                color: 0x6366f1,
+                transparent: true,
+                opacity: 0.22,
+                side: THREE.DoubleSide
+            });
+            triangleMesh = new THREE.Mesh(triGeo, triMat);
+            scene.add(triangleMesh);
+
+            // 11. 직각 표시 기호(┐) 3개 생성
+            // (1) PO ⊥ α 직각 표시 (점 O 부근)
+            rightAnglePO_Alpha = createRightAngleMark(
+                posO,
+                new THREE.Vector3(0, 1, 0),
+                new THREE.Vector3(0, 0, 1),
+                0.28,
+                0x2563eb
+            );
+            // (2) OH ⊥ l 직각 표시 (점 H 부근, 평면 α 위)
+            rightAngleOH_L = createRightAngleMark(
+                posH,
+                new THREE.Vector3(0, 0, -1),
+                new THREE.Vector3(1, 0, 0),
+                0.28,
+                0x2563eb
+            );
+            // (3) PH ⊥ l 직각 표시 (점 H 부근, 비스듬한 평면 위)
+            const dirHP = new THREE.Vector3().subVectors(posP, posH).normalize();
+            rightAnglePH_L = createRightAngleMark(
+                posH,
+                dirHP,
+                new THREE.Vector3(1, 0, 0),
+                0.28,
+                0xe11d48
+            );
+            scene.add(rightAnglePO_Alpha, rightAngleOH_L, rightAnglePH_L);
+
+            // 창 크기 변경 대응
+            window.addEventListener('resize', onWindowResize);
+
+            // 초기 상태는 '경우 ①' 선택으로 시작하여 학생이 바로 입체 구조를 볼 수 있게 함
+            selectCase(1);
+            animate();
+        }
+
+        // 두 점을 잇는 3D 원기둥 선분 생성 도우미
+        function createCylinderLine(p1, p2, radius, colorHex) {
+            const dir = new THREE.Vector3().subVectors(p2, p1);
+            const len = dir.length();
+            const geo = new THREE.CylinderGeometry(radius, radius, len, 12);
+            const mat = new THREE.MeshPhongMaterial({ color: colorHex });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.copy(p1).add(p2).multiplyScalar(0.5);
+            mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+            return mesh;
+        }
+
+        // 기존 원기둥 선분의 양 끝점 위치 업데이트
+        function updateCylinderLine(mesh, p1, p2) {
+            const dir = new THREE.Vector3().subVectors(p2, p1);
+            const len = dir.length();
+            mesh.scale.set(1, len, 1); // 초기 길이를 1로 만들기 위해 아래처럼 재설정
+            mesh.geometry.dispose();
+            mesh.geometry = new THREE.CylinderGeometry(0.032, 0.032, len, 12);
+            mesh.scale.set(1, 1, 1);
+            mesh.position.copy(p1).add(p2).multiplyScalar(0.5);
+            mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+        }
+
+        // 점 표시용 구체 생성
+        function createPointSphere(pos, colorHex) {
+            const geo = new THREE.SphereGeometry(0.085, 20, 20);
+            const mat = new THREE.MeshPhongMaterial({ color: colorHex });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.copy(pos);
+            return mesh;
+        }
+
+        // 직각 기호(┐) 선분 생성 도우미
+        function createRightAngleMark(corner, dir1, dir2, size, colorHex) {
+            const pA = corner.clone().addScaledVector(dir1, size);
+            const pB = corner.clone().addScaledVector(dir1, size).addScaledVector(dir2, size);
+            const pC = corner.clone().addScaledVector(dir2, size);
+
+            const geo = new THREE.BufferGeometry().setFromPoints([pA, pB, pC]);
+            const mat = new THREE.LineBasicMaterial({ color: colorHex, linewidth: 2 });
+            return new THREE.Line(geo, mat);
+        }
+
+        // 점 H 슬라이더 이동 시 도형 실시간 변형
+        function updateHPosition(val) {
+            const offsetX = parseFloat(val);
+            posH.set(posO.x + offsetX, 0, lineLZ);
+            pointH.position.copy(posH);
+
+            // 선분 OH, PH 업데이트
+            updateCylinderLine(lineOH, posO, posH);
+            updateCylinderLine(linePH, posP, posH);
+
+            // 삼각형 면 꼭짓점 업데이트
+            const positions = triangleMesh.geometry.attributes.position.array;
+            positions[6] = posH.x;
+            positions[7] = posH.y;
+            positions[8] = posH.z;
+            triangleMesh.geometry.attributes.position.needsUpdate = true;
+
+            // 수직이 깨졌는지 확인하여 직각 기호 위치 갱신
+            const isPerpendicular = Math.abs(offsetX) < 0.05;
+            if (isPerpendicular) {
+                rightAngleOH_L.position.set(0, 0, 0);
+                rightAnglePH_L.position.set(0, 0, 0);
+            }
+            updateVisuals(isPerpendicular);
+        }
+
+        // 카메라 시점 프리셋 이동
+        function setCameraView(mode) {
+            if (mode === 'default') {
+                camera.position.set(4.5, 3.8, 5.2);
+                controls.target.set(-0.3, 0.8, 0.5);
+            } else if (mode === 'top') {
+                // 위에서 내려다보기 (평면 α 위에서 OH ⊥ l 확인용)
+                camera.position.set(-0.3, 7.2, 0.51);
+                controls.target.set(-0.3, 0, 0.5);
+            } else if (mode === 'front') {
+                // 정면(오른쪽 측면)에서 보기 (△POH가 직각삼각형임을 확인용)
+                camera.position.set(5.5, 1.3, 0.5);
+                controls.target.set(-0.8, 1.0, 0.5);
+            }
+            controls.update();
+        }
+
+        /* ============================================================================
+         * [영역 4] 삼수선의 정리 논리 상태 제어 (가정 2개 -> 결론 1개 도출)
+         * ============================================================================ */
+        function selectCase(caseNum) {
+            // 슬라이더가 움직여 있었다면 수직 위치(0)로 복원
+            document.getElementById('slider-h').value = 0;
+            posH.set(posO.x, 0, lineLZ);
+            pointH.position.copy(posH);
+            updateCylinderLine(lineOH, posO, posH);
+            updateCylinderLine(linePH, posP, posH);
+            const positions = triangleMesh.geometry.attributes.position.array;
+            positions[6] = posH.x; positions[7] = posH.y; positions[8] = posH.z;
+            triangleMesh.geometry.attributes.position.needsUpdate = true;
+
+            activeCase = caseNum;
+            if (caseNum === 1) {
+                selectedConditions = [1, 2]; // 가정: PO⊥α (1), OH⊥l (2) -> 결론: PH⊥l (3)
+            } else if (caseNum === 2) {
+                selectedConditions = [1, 3]; // 가정: PO⊥α (1), PH⊥l (3) -> 결론: OH⊥l (2)
+            } else if (caseNum === 3) {
+                selectedConditions = [2, 3]; // 가정: OH⊥l (2), PH⊥l (3) (+PO⊥OH) -> 결론: PO⊥α (1)
+            }
+
+            LearningDataTracker.logCaseExplored(caseNum);
+            updateUIState();
+        }
+
+        function toggleCondition(condId) {
+            document.getElementById('slider-h').value = 0;
+            if (posH.x !== posO.x) {
+                updateHPosition(0);
+            }
+
+            const idx = selectedConditions.indexOf(condId);
+            if (idx > -1) {
+                selectedConditions.splice(idx, 1);
+            } else {
+                if (selectedConditions.length >= 2) {
+                    selectedConditions.shift(); // 가장 먼저 선택한 조건을 빼고 새 조건 추가
+                }
+                selectedConditions.push(condId);
+            }
+
+            // 선택된 조합이 어떤 Case에 해당하는지 판별
+            if (selectedConditions.length === 2) {
+                const has1 = selectedConditions.includes(1);
+                const has2 = selectedConditions.includes(2);
+                const has3 = selectedConditions.includes(3);
+                if (has1 && has2) activeCase = 1;
+                else if (has1 && has3) activeCase = 2;
+                else if (has2 && has3) activeCase = 3;
+                LearningDataTracker.logCaseExplored(activeCase);
+            } else {
+                activeCase = null;
+            }
+
+            updateUIState();
+        }
+
+        function resetConditions() {
+            selectedConditions = [];
+            activeCase = null;
+            updateUIState();
+        }
+
+        function updateUIState() {
+            // 1. 상단 Case 버튼 스타일 업데이트
+            [1, 2, 3].forEach(num => {
+                const btn = document.getElementById(`btn-case${num}`);
+                if (activeCase === num) {
+                    btn.className = 'case-btn py-2.5 px-2 rounded-xl border-2 border-indigo-600 bg-indigo-50 text-indigo-900 font-bold text-sm transition text-center shadow-sm';
+                } else {
+                    btn.className = 'case-btn py-2.5 px-2 rounded-xl border-2 border-slate-200 bg-white text-slate-600 hover:bg-slate-50 font-bold text-sm transition text-center';
+                }
+            });
+
+            // 2. 세 가지 조건 카드 스타일 업데이트 (가정=파랑, 결론=빨강)
+            const conclusionId = (selectedConditions.length === 2)
+                ? [1, 2, 3].find(id => !selectedConditions.includes(id))
+                : null;
+
+            [1, 2, 3].forEach(id => {
+                const box = document.getElementById(`cond-box-${id}`);
+                const badge = document.getElementById(`badge-${id}`);
+
+                if (selectedConditions.includes(id)) {
+                    // 가정으로 선택된 조건 (파란색)
+                    box.className = 'p-3.5 rounded-xl border-2 border-blue-500 bg-blue-50/70 cursor-pointer transition flex items-center justify-between';
+                    badge.className = 'px-2.5 py-1 rounded-full text-xs font-bold bg-blue-600 text-white';
+                    badge.textContent = '가정 (주어짐)';
+                } else if (id === conclusionId) {
+                    // 자동으로 도출되는 결론 조건 (빨간색)
+                    box.className = 'p-3.5 rounded-xl border-2 border-rose-500 bg-rose-50/80 cursor-pointer transition flex items-center justify-between shadow-sm';
+                    badge.className = 'px-2.5 py-1 rounded-full text-xs font-bold bg-rose-600 text-white animate-pulse';
+                    badge.textContent = '결론 (수직 성립!)';
+                } else {
+                    box.className = 'p-3.5 rounded-xl border-2 border-slate-200 bg-white cursor-pointer transition flex items-center justify-between hover:bg-slate-50';
+                    badge.className = 'px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-500';
+                    badge.textContent = '미선택';
+                }
+            });
+
+            // 경우 3 안내 문구 표시 여부
+            const case3Note = document.getElementById('case3-note');
+            if (activeCase === 3) {
+                case3Note.classList.remove('hidden');
+            } else {
+                case3Note.classList.add('hidden');
+            }
+
+            // 3. 해설 카드 내용 업데이트
+            const expTitle = document.getElementById('exp-title');
+            const expDesc = document.getElementById('exp-desc');
+
+            if (activeCase === 1) {
+                expTitle.textContent = '📌 삼수선의 정리 ① : PO ⊥ α, OH ⊥ l  ⇒  PH ⊥ l';
+                expDesc.innerHTML = '직선 <strong>l</strong> 은 평면 α의 수선인 <strong>PO</strong> 와 수직이고, 동시에 <strong>OH</strong> 와도 수직입니다. 따라서 직선 <strong>l</strong> 은 두 직선 PO, OH 가 결정하는 <strong>평면 POH 전체와 수직</strong>이 되므로, 평면 위의 선분 <strong>PH 와도 반드시 수직(빨간색 직각)</strong>이 됩니다.';
+            } else if (activeCase === 2) {
+                expTitle.textContent = '📌 삼수선의 정리 ② : PO ⊥ α, PH ⊥ l  ⇒  OH ⊥ l';
+                expDesc.innerHTML = '직선 <strong>l</strong> 은 평면 α의 수선인 <strong>PO</strong> 와 수직이고, 동시에 <strong>PH</strong> 와도 수직입니다. 따라서 직선 <strong>l</strong> 은 <strong>평면 POH 전체와 수직</strong>이므로, 평면 위의 선분 <strong>OH 와도 반드시 수직(빨간색 직각)</strong>이 됩니다.';
+            } else if (activeCase === 3) {
+                expTitle.textContent = '📌 삼수선의 정리 ③ : PH ⊥ l, OH ⊥ l (단, PO ⊥ OH)  ⇒  PO ⊥ α';
+                expDesc.innerHTML = '직선 <strong>l</strong> 이 <strong>PH</strong> 와 <strong>OH</strong> 에 모두 수직이므로 직선 <strong>l ⊥ 평면 POH</strong>, 즉 <strong>PO ⊥ l</strong> 입니다. 여기에 <strong>PO ⊥ OH</strong> 조건이 더해지면, 선분 PO 는 평면 α 위의 서로 만나는 두 직선(l 과 평행한 직선, OH)에 수직이므로 <strong>PO ⊥ α</strong> 가 성립합니다.';
+            } else {
+                expTitle.textContent = '수직 조건 2개를 선택해 주세요';
+                expDesc.textContent = '세 수직 조건 중 두 가지를 선택하면, 나머지 한 조건이 왜 자동으로 수직이 되는지 입체 도형과 함께 확인할 수 있습니다.';
+            }
+
+            updateVisuals(true);
+        }
+
+        // 3D 도형의 선 색상 및 직각 기호 표시 업데이트
+        function updateVisuals(isHAligned = true) {
+            if (!scene) return;
+
+            // 삼각형 면 보이기/숨기기
+            triangleMesh.visible = document.getElementById('toggle-triangle').checked;
+
+            // 만약 슬라이더로 점 H를 수직 위치에서 벗어나게 움직였다면 수직 기호 숨김
+            if (!isHAligned) {
+                rightAngleOH_L.visible = false;
+                rightAnglePH_L.visible = false;
+                rightAnglePO_Alpha.visible = selectedConditions.includes(1);
+                lineOH.material.color.setHex(0x64748b);
+                linePH.material.color.setHex(0x64748b);
+                return;
+            }
+
+            const conclusionId = (selectedConditions.length === 2)
+                ? [1, 2, 3].find(id => !selectedConditions.includes(id))
+                : null;
+
+            // 조건 1 (PO ⊥ α) 시각화
+            updateConditionVisual(1, linePO, rightAnglePO_Alpha, conclusionId);
+            // 조건 2 (OH ⊥ l) 시각화
+            updateConditionVisual(2, lineOH, rightAngleOH_L, conclusionId);
+            // 조건 3 (PH ⊥ l) 시각화
+            updateConditionVisual(3, linePH, rightAnglePH_L, conclusionId);
+        }
+
+        function updateConditionVisual(condId, lineMesh, rightAngleObj, conclusionId) {
+            if (selectedConditions.includes(condId)) {
+                // 가정(파랑)
+                lineMesh.material.color.setHex(0x2563eb);
+                rightAngleObj.material.color.setHex(0x2563eb);
+                rightAngleObj.visible = true;
+            } else if (condId === conclusionId) {
+                // 결론(빨강)
+                lineMesh.material.color.setHex(0xe11d48);
+                rightAngleObj.material.color.setHex(0xe11d48);
+                rightAngleObj.visible = true;
+            } else {
+                // 미선택(회색)
+                lineMesh.material.color.setHex(0x64748b);
+                rightAngleObj.visible = false;
+            }
+        }
+
+        // 3D 공간의 좌표를 2D 화면 좌표로 변환해 HTML 라벨(점 P, O, H 등) 위치 맞추기
+        function updateLabels() {
+            const container = document.getElementById('canvas-container');
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+
+            const labelTargets = [
+                { id: 'label-P', pos: posP.clone().add(new THREE.Vector3(0, 0.25, 0)) },
+                { id: 'label-O', pos: posO.clone().add(new THREE.Vector3(-0.28, 0.1, -0.2)) },
+                { id: 'label-H', pos: posH.clone().add(new THREE.Vector3(0, 0.12, 0.32)) },
+                { id: 'label-l', pos: new THREE.Vector3(2.9, 0.15, lineLZ) },
+                { id: 'label-alpha', pos: new THREE.Vector3(-3.0, 0.05, -2.2) }
+            ];
+
+            labelTargets.forEach(item => {
+                const el = document.getElementById(item.id);
+                const projected = item.pos.clone().project(camera);
+
+                // 카메라 뒤쪽에 있으면 숨김
+                if (projected.z > 1) {
+                    el.style.opacity = '0';
+                } else {
+                    el.style.opacity = '1';
+                    const x = (projected.x * 0.5 + 0.5) * width;
+                    const y = (-projected.y * 0.5 + 0.5) * height;
+                    el.style.left = `${x}px`;
+                    el.style.top = `${y}px`;
+                }
+            });
+        }
+
+        function onWindowResize() {
+            const container = document.getElementById('canvas-container');
+            if (!container || container.clientWidth === 0) return;
+            camera.aspect = container.clientWidth / container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(container.clientWidth, container.clientHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+            updateLabels();
+
+            if (realInitialized && !document.getElementById('section-real').classList.contains('hidden')) {
+                realControls.update();
+                realRenderer.render(realScene, realCamera);
+                updateRealLabels();
+            }
+        }
+
+        /* ============================================================================
+         * [영역 5] 실생활 3D 탐구 문제 시뮬레이션 엔진 (수식 없이 시각적 관찰 중심)
+         * ============================================================================ */
+        let realInitialized = false;
+        let realScene, realCamera, realRenderer, realControls;
+        let realObjectsGroup, realHintGroup;
+        let currentRealIdx = 0;
+        let realLabelCoords = {};
+
+        const realWorldProblems = [
+            {
+                tag: "생활 속 기하 탐구 1 / 3 · 건축과 설계",
+                title: "경사진 지붕의 빗물받이 홈통과 처마 끝선",
+                story: "평평한 옥상 바닥(평면 α) 위에 수직으로 세워진 지지대 기둥(PO)이 있습니다. 기둥의 바닥 점 O에서 옥상 처마 끝선(직선 l)까지 가장 짧은 거리로 수직선을 그어 기준점 H를 잡은 뒤, 기둥 꼭대기 P에서 점 H까지 지붕 빗물받이 레일(PH)을 설치했습니다.",
+                question: "3D 모델을 회전해 위와 옆에서 관찰해 보세요. 빗물받이 레일(PH)과 처마 끝선(직선 l)은 어떤 각도로 만날까요?",
+                options: [
+                    "비스듬한 예각으로 만나 빗물이 한쪽으로 쏠린다.",
+                    "정확히 수직(90°)으로 만나 처마 끝선과 직각을 이룬다.",
+                    "서로 만나지 않고 꼬인 위치에 있다.",
+                    "기둥의 높이에 따라 만나는 각도가 계속 변한다."
+                ],
+                answer: 1,
+                explanation: "맞습니다! 기둥(PO)이 옥상 바닥에 수직이고, 바닥 선분(OH)이 처마 끝선(l)에 수직이므로 삼수선의 정리 ①번에 의해 경사진 빗물받이 레일(PH)도 처마 끝선(l)과 반드시 수직(90°)으로 만납니다. 기둥 높이가 달라져도 항상 직각이 유지됩니다!",
+                labels: { P: "기둥 꼭대기 P", O: "기둥 바닥 O", H: "처마 기준점 H", l: "처마 끝선 l" }
+            },
+            {
+                tag: "생활 속 기하 탐구 2 / 3 · 스포츠와 무대 조명",
+                title: "체육관 천장 조명의 안전 와이어 고정",
+                story: "체육관 마룻바닥(평면 α)의 사이드라인(직선 l)을 따라 무대 장치가 설치되어 있습니다. 천장 트러스 꼭대기 조명(점 P)에서 바닥으로 내린 수직 레이저 기준점이 O이고, 조명 P에서 사이드라인 위의 고리 H까지 팽팽하게 당긴 안전 와이어(PH)가 사이드라인(l)과 수직(90°)을 이루도록 고정했습니다.",
+                question: "'위에서 관찰' 버튼을 눌러 바닥을 내려다보세요. 바닥 기준점 O와 고리 H를 잇는 바닥 테이프(OH)는 사이드라인(l)과 어떤 관계일까요?",
+                options: [
+                    "사이드라인(l)과 정확히 수직(90°)을 이룬다.",
+                    "사이드라인(l)과 45° 각도를 이룬다.",
+                    "사이드라인(l)과 평행하게 놓인다.",
+                    "조명의 밝기에 따라 방향이 달라진다."
+                ],
+                answer: 0,
+                explanation: "정확합니다! 천장 조명에서 바닥으로 내린 수선(PO ⊥ 바닥)과 사이드라인에 수직인 와이어(PH ⊥ l) 두 조건이 주어졌으므로, 삼수선의 정리 ②번에 의해 바닥에 그려진 선분 OH 역시 사이드라인(l)과 수직(90°)이 됩니다.",
+                labels: { P: "천장 조명 P", O: "바닥 기준점 O", H: "라인 고리 H", l: "사이드라인 l" }
+            },
+            {
+                tag: "생활 속 기하 탐구 3 / 3 · 일상 생활과 안전",
+                title: "벽과 바닥 모서리에 기대어 세운 사다리",
+                story: "수직 벽면과 바닥(평면 α)이 만나는 구석 모서리 직선(l)이 있습니다. 사다리의 위쪽 끝(P)을 벽에 기대고 아래쪽 끝(O)을 바닥에 두었을 때, 사다리(PO)가 바닥 모서리(l)와 수직이 되도록 놓았습니다. 이때 사다리를 옆에서 보면 삼각형 모양의 안전 받침 구조를 이룹니다.",
+                question: "사다리(PO)가 바닥(평면 α)에 수직인 기둥 역할을 하려면, 바닥에 놓인 기준선 OH와 사다리 PO 사이에 어떤 조건이 추가로 필요할까요?",
+                options: [
+                    "사다리의 길이가 벽의 높이와 같아야 한다.",
+                    "사다리(PO)와 바닥 기준선(OH)이 서로 수직(90°)이어야 한다.",
+                    "모서리 직선(l)이 사다리의 중간을 지나야 한다.",
+                    "추가 조건 없이 바닥에 닿기만 하면 항상 수직이다."
+                ],
+                answer: 1,
+                explanation: "훌륭한 관찰입니다! 삼수선의 정리 ③번에서 PH ⊥ l, OH ⊥ l 이더라도 사다리(PO)가 비스듬히 기울어져 있으면 바닥 전체와 수직이 되지 않습니다. 반드시 옆에서 보았을 때 PO ⊥ OH 조건이 함께 성립해야 바닥 평면과 수직이 됩니다.",
+                labels: { P: "상단 끝점 P", O: "바닥 접점 O", H: "벽 모서리 H", l: "벽-바닥 모서리 l" }
+            }
+        ];
+
+        function initReal3D() {
+            const container = document.getElementById('real-canvas-container');
+            const width = container.clientWidth || 600;
+            const height = container.clientHeight || 480;
+
+            realScene = new THREE.Scene();
+            realCamera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
+            realCamera.position.set(4.8, 3.8, 5.2);
+
+            realRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            realRenderer.setSize(width, height);
+            realRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.appendChild(realRenderer.domElement);
+
+            realControls = new THREE.OrbitControls(realCamera, realRenderer.domElement);
+            realControls.enableDamping = true;
+            realControls.dampingFactor = 0.07;
+            realControls.target.set(0, 0.8, 0.4);
+
+            const ambient = new THREE.AmbientLight(0xffffff, 0.78);
+            realScene.add(ambient);
+            const dir = new THREE.DirectionalLight(0xffffff, 0.65);
+            dir.position.set(6, 10, 6);
+            realScene.add(dir);
+
+            realObjectsGroup = new THREE.Group();
+            realHintGroup = new THREE.Group();
+            realScene.add(realObjectsGroup, realHintGroup);
+
+            window.addEventListener('resize', onRealWindowResize);
+            realInitialized = true;
+            loadRealScene(0);
+        }
+
+        function loadRealScene(idx) {
+            currentRealIdx = idx;
+            const prob = realWorldProblems[idx];
+
+            // 상단 사례 버튼 활성화 디자인
+            [0, 1, 2].forEach(i => {
+                const btn = document.getElementById(`real-btn-${i}`);
+                if (i === idx) {
+                    btn.className = 'py-2 px-2 rounded-xl border-2 border-indigo-600 bg-indigo-50 text-indigo-900 font-bold text-xs sm:text-sm transition shadow-sm';
+                } else {
+                    btn.className = 'py-2 px-2 rounded-xl border-2 border-slate-200 bg-white text-slate-600 hover:bg-slate-50 font-bold text-xs sm:text-sm transition';
+                }
+            });
+
+            // 문제 텍스트 업데이트
+            document.getElementById('real-tag').textContent = prob.tag;
+            document.getElementById('real-title').textContent = prob.title;
+            document.getElementById('real-story').textContent = prob.story;
+            document.getElementById('real-question').textContent = prob.question;
+
+            // 라벨 이름 업데이트
+            document.getElementById('rlabel-P').textContent = prob.labels.P;
+            document.getElementById('rlabel-O').textContent = prob.labels.O;
+            document.getElementById('rlabel-H').textContent = prob.labels.H;
+            document.getElementById('rlabel-l').textContent = prob.labels.l;
+
+            // 보기 버튼 생성
+            const optContainer = document.getElementById('real-options');
+            optContainer.innerHTML = '';
+            const fbBox = document.getElementById('real-feedback');
+            fbBox.classList.add('hidden');
+
+            prob.options.forEach((optText, oIdx) => {
+                const btn = document.createElement('button');
+                btn.className = 'real-opt-btn w-full text-left p-3 rounded-xl border-2 border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 text-sm transition flex items-center gap-2.5';
+                btn.innerHTML = `<span class="w-6 h-6 rounded-full border border-slate-300 flex items-center justify-center text-xs font-bold shrink-0">${oIdx + 1}</span><span>${optText}</span>`;
+                btn.onclick = () => checkRealAnswer(oIdx);
+                optContainer.appendChild(btn);
+            });
+
+            // 기존 3D 오브젝트 비우기
+            while (realObjectsGroup.children.length > 0) realObjectsGroup.remove(realObjectsGroup.children[0]);
+            while (realHintGroup.children.length > 0) realHintGroup.remove(realHintGroup.children[0]);
+
+            // 공통 바닥 평면 α
+            const floorGeo = new THREE.BoxGeometry(7.2, 0.12, 6.2);
+            const floorMat = new THREE.MeshPhongMaterial({ color: idx === 1 ? 0xd97706 : 0xcbd5e1, transparent: true, opacity: idx === 1 ? 0.35 : 0.55 });
+            const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+            floorMesh.position.set(0, -0.06, 0.3);
+            realObjectsGroup.add(floorMesh);
+
+            const pO = new THREE.Vector3(-0.6, 0, -0.6);
+            const pP = new THREE.Vector3(-0.6, 2.3, -0.6);
+            const pH = new THREE.Vector3(-0.6, 0, 1.6);
+
+            // 직선 l (처마선 / 사이드라인 / 벽 모서리)
+            const lineMesh = createCylinderLine(new THREE.Vector3(-3.3, 0.02, 1.6), new THREE.Vector3(3.3, 0.02, 1.6), 0.045, 0xf59e0b);
+            realObjectsGroup.add(lineMesh);
+
+            if (idx === 0) {
+                // [사례 1] 건축 지붕 빗물받이: 반투명 경사 지붕판 + 강철 기둥 PO + 빗물받이 레일 PH
+                const pillar = createCylinderLine(pO, pP, 0.08, 0x334155);
+                const baseLine = createCylinderLine(pO, pH, 0.035, 0x2563eb);
+                const gutterRail = createCylinderLine(pP, pH, 0.06, 0xe11d48);
+
+                // 반투명 지붕 슬래브 표현
+                const roofLen = pP.distanceTo(pH);
+                const roofGeo = new THREE.BoxGeometry(5.6, 0.06, roofLen + 0.3);
+                const roofMat = new THREE.MeshPhongMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.25 });
+                const roofMesh = new THREE.Mesh(roofGeo, roofMat);
+                roofMesh.position.copy(pP).add(pH).multiplyScalar(0.5);
+                const angle = Math.atan2(pP.y - pH.y, pH.z - pP.z);
+                roofMesh.rotation.x = angle;
+
+                realObjectsGroup.add(pillar, baseLine, gutterRail, roofMesh);
+            } else if (idx === 1) {
+                // [사례 2] 체육관 조명과 안전 와이어: 스포트라이트 기구 + 바닥 테이프 + 강철 와이어
+                const stand = createCylinderLine(pO, pP, 0.05, 0x64748b);
+                const lampHead = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.4, 16), new THREE.MeshPhongMaterial({ color: 0x1e293b }));
+                lampHead.position.copy(pP);
+                lampHead.rotation.x = Math.PI / 4;
+
+                const floorTape = createCylinderLine(pO, pH, 0.04, 0x2563eb);
+                const wire = createCylinderLine(pP, pH, 0.028, 0xe11d48);
+                realObjectsGroup.add(stand, lampHead, floorTape, wire);
+            } else {
+                // [사례 3] 벽면 사다리: 수직 유리벽(z = 1.6 뒤쪽) + 사다리 양쪽 레일과 발판
+                const wallGeo = new THREE.BoxGeometry(7.2, 3.0, 0.12);
+                const wallMat = new THREE.MeshPhongMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.35 });
+                const wallMesh = new THREE.Mesh(wallGeo, wallMat);
+                wallMesh.position.set(0, 1.5, 1.68);
+
+                // 사다리 기둥(PO), 바닥선(OH), 벽면 투영선(PH)
+                const ladderPole = createCylinderLine(pO, pP, 0.06, 0x0f172a);
+                const floorProj = createCylinderLine(pO, pH, 0.04, 0x2563eb);
+                const wallProj = createCylinderLine(pP, pH, 0.045, 0xe11d48);
+
+                // 사다리 가로 발판 장식
+                for (let step = 0.3; step < 2.2; step += 0.35) {
+                    const rung = createCylinderLine(
+                        new THREE.Vector3(pO.x - 0.25, step, pO.z),
+                        new THREE.Vector3(pO.x + 0.25, step, pO.z),
+                        0.025, 0x475569
+                    );
+                    realObjectsGroup.add(rung);
+                }
+                realObjectsGroup.add(wallMesh, ladderPole, floorProj, wallProj);
+            }
+
+            // 세 점(P, O, H) 구체 추가
+            realObjectsGroup.add(
+                createPointSphere(pP, 0xe11d48),
+                createPointSphere(pO, 0x2563eb),
+                createPointSphere(pH, 0x059669)
+            );
+
+            // 직각 보조 기호(힌트 그룹) 생성
+            const mark1 = createRightAngleMark(pO, new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), 0.3, 0x2563eb);
+            const mark2 = createRightAngleMark(pH, new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0), 0.3, 0x2563eb);
+            const dirHP = new THREE.Vector3().subVectors(pP, pH).normalize();
+            const mark3 = createRightAngleMark(pH, dirHP, new THREE.Vector3(1, 0, 0), 0.3, 0xe11d48);
+            realHintGroup.add(mark1, mark2, mark3);
+
+            document.getElementById('toggle-real-hint').checked = false;
+            realHintGroup.visible = false;
+
+            realLabelCoords = {
+                P: pP.clone().add(new THREE.Vector3(0, 0.28, 0)),
+                O: pO.clone().add(new THREE.Vector3(-0.35, 0.12, -0.2)),
+                H: pH.clone().add(new THREE.Vector3(0, 0.15, 0.35)),
+                l: new THREE.Vector3(2.8, 0.18, 1.6)
+            };
+
+            setRealCamera('default');
+        }
+
+        function checkRealAnswer(selectedIdx) {
+            const prob = realWorldProblems[currentRealIdx];
+            const isCorrect = (selectedIdx === prob.answer);
+            const buttons = document.querySelectorAll('.real-opt-btn');
+
+            buttons.forEach((btn, idx) => {
+                if (idx === prob.answer) {
+                    btn.className = 'real-opt-btn w-full text-left p-3 rounded-xl border-2 border-emerald-500 bg-emerald-50 text-emerald-900 font-bold text-sm transition flex items-center gap-2.5';
+                } else if (idx === selectedIdx && !isCorrect) {
+                    btn.className = 'real-opt-btn w-full text-left p-3 rounded-xl border-2 border-rose-500 bg-rose-50 text-rose-900 font-bold text-sm transition flex items-center gap-2.5';
+                } else {
+                    btn.className = 'real-opt-btn w-full text-left p-3 rounded-xl border-2 border-slate-200 bg-white text-slate-400 text-sm transition flex items-center gap-2.5';
+                }
+            });
+
+            // 정답을 맞히면 3D 화면의 직각 보조 기호도 자동으로 켜서 눈으로 확인시켜 줌
+            document.getElementById('toggle-real-hint').checked = true;
+            realHintGroup.visible = true;
+
+            const fbBox = document.getElementById('real-feedback');
+            fbBox.classList.remove('hidden');
+            fbBox.className = `mt-4 p-4 rounded-xl text-sm leading-relaxed ${isCorrect ? 'bg-emerald-100/80 text-emerald-900 border border-emerald-300' : 'bg-rose-100/80 text-rose-900 border border-rose-300'}`;
+            fbBox.innerHTML = `<div class="font-bold mb-1">${isCorrect ? '✅ 정확한 관찰입니다!' : '❌ 3D 모델을 조금 더 돌려보며 다시 생각해 보세요!'}</div><div>${prob.explanation}</div>`;
+
+            LearningDataTracker._debugPrint('실생활 탐구 풀이', { sceneIndex: currentRealIdx + 1, isCorrect });
+        }
+
+        function toggleRealGeometryHint() {
+            if (!realHintGroup) return;
+            realHintGroup.visible = document.getElementById('toggle-real-hint').checked;
+        }
+
+        function setRealCamera(viewType) {
+            if (!realCamera) return;
+            if (viewType === 'default') {
+                realCamera.position.set(4.8, 3.8, 5.2);
+                realControls.target.set(0, 0.8, 0.4);
+            } else if (viewType === 'top') {
+                realCamera.position.set(0, 7.5, 0.41);
+                realControls.target.set(0, 0, 0.4);
+            } else if (viewType === 'side') {
+                realCamera.position.set(6.0, 1.4, 0.5);
+                realControls.target.set(-0.5, 1.0, 0.5);
+            }
+            realControls.update();
+        }
+
+        function updateRealLabels() {
+            const container = document.getElementById('real-canvas-container');
+            if (!container || container.clientWidth === 0) return;
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+
+            ['P', 'O', 'H', 'l'].forEach(key => {
+                const el = document.getElementById(`rlabel-${key}`);
+                const pos = realLabelCoords[key];
+                if (!el || !pos) return;
+                const projected = pos.clone().project(realCamera);
+                if (projected.z > 1) {
+                    el.style.opacity = '0';
+                } else {
+                    el.style.opacity = '1';
+                    el.style.left = `${(projected.x * 0.5 + 0.5) * width}px`;
+                    el.style.top = `${(-projected.y * 0.5 + 0.5) * height}px`;
+                }
+            });
+        }
+
+        function onRealWindowResize() {
+            const container = document.getElementById('real-canvas-container');
+            if (!container || container.clientWidth === 0 || !realRenderer) return;
+            realCamera.aspect = container.clientWidth / container.clientHeight;
+            realCamera.updateProjectionMatrix();
+            realRenderer.setSize(container.clientWidth, container.clientHeight);
+        }
+
+        // 페이지 로드 시 3D 엔진 및 퀴즈 초기화
+        window.onload = function () {
+            init3D();
+            renderQuiz();
+        };
+    </script>
+</body>
+</html>
