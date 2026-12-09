@@ -55,8 +55,11 @@
 
     <!-- 상단 헤더 영역 -->
     <header class="bg-indigo-700 text-white shadow-md">
-        <div class="max-w-7xl mx-auto px-4 py-4 sm:px-6 flex flex-col sm:flex-row justify-between items-center gap-2">
+        <div class="max-w-7xl mx-auto px-4 py-4 sm:px-6 flex flex-col md:flex-row justify-between items-center gap-3">
             <div>
+                <h1 class="text-lg sm:text-xl font-bold tracking-tight">고등학교 기하 · 삼수선의 정리 3D 탐구</h1>
+                <p class="text-xs text-indigo-200 mt-0.5">공간에서의 수직 관계를 직접 회전하며 관찰하고 학습 결과를 제출하세요.</p>
+            </div>
             <div class="flex flex-wrap gap-1.5 bg-indigo-800/60 p-1 rounded-xl">
                 <button id="tab-sim" onclick="switchTab('sim')" class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold bg-white text-indigo-800 shadow transition">
                     1. 3D 원리 시뮬레이션
@@ -70,6 +73,37 @@
             </div>
         </div>
     </header>
+
+    <!-- [추가] 학습 결과 제출 및 미전송 데이터 복구 바 (화면 반응과 분리된 데이터 제출 영역) -->
+    <div class="bg-white border-b border-slate-200 shadow-sm">
+        <div class="max-w-7xl mx-auto px-4 py-3 sm:px-6 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2.5">
+                <label for="student-code-input" class="text-xs sm:text-sm font-bold text-slate-700 shrink-0">
+                    학생 식별 코드:
+                </label>
+                <input type="text" id="student-code-input" maxlength="20" placeholder="예: 20315 (학번/코드)"
+                       class="px-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 w-44 sm:w-52 bg-slate-50">
+                <span id="progress-pill" class="text-xs font-medium px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">
+                    탐구 1/3 · 실생활 0/3 · 퀴즈 0/3
+                </span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <!-- 미전송 데이터 임시 보관 알림 버튼 (평소엔 숨김) -->
+                <button id="btn-retry-pending" onclick="retryPendingSubmissions()" class="hidden px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm transition">
+                    미전송 기록 다시 제출 (<span id="pending-count">0</span>건)
+                </button>
+
+                <button id="btn-submit-all" onclick="submitLearningResults()" class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm transition flex items-center gap-1.5">
+                    <span>학습 결과 한 번에 제출하기</span>
+                </button>
+            </div>
+        </div>
+        <!-- 서버 통신 상태 알림 배너 -->
+        <div id="submit-status-banner" class="hidden max-w-7xl mx-auto px-4 pb-3 sm:px-6">
+            <div id="submit-status-box" class="p-3 rounded-xl text-xs sm:text-sm font-medium border"></div>
+        </div>
+    </div>
 
     <!-- 메인 콘텐츠 영역 -->
     <main class="flex-grow max-w-7xl w-full mx-auto px-4 py-6 sm:px-6">
@@ -320,59 +354,256 @@
 
     <script>
         /* ============================================================================
-         * [영역 1] 학습 데이터 기록 모듈 (추후 구글 스프레드시트/백엔드 연동용 구조)
-         * - 현재는 외부 서버 연결 없이 브라우저 메모리(learningLog)에만 기록합니다.
-         * - 추후 Google Apps Script 웹 앱 URL 등을 연결할 때 이 객체의 함수만 수정하면 됩니다.
+         * [설정 영역] Google Apps Script 웹 앱 URL 연결
+         * - 선생님이 웹 앱 배포 후 복사한 URL을 아래 큰따옴표 안에 붙여넣으세요.
+         * - 예: const WEB_APP_URL = "https://script.google.com/macros/s/AKfycb.../exec";
          * ============================================================================ */
-        const LearningDataTracker = {
-            sessionId: 'STU-' + Math.random().toString(36).substring(2, 8).toUpperCase(),
-            startTime: Date.now(),
-            exploredCases: new Set(), // 학생이 확인한 삼수선의 정리 유형 (1, 2, 3)
-            quizRecords: {},          // 문항별 정오답 및 시도 횟수 기록
+        const WEB_APP_URL = "";
 
-            // 시뮬레이션 유형 확인 기록
+        /* ============================================================================
+         * [영역 1] 학습 데이터 기록 및 서버 전송 모듈 (1차 안전망 적용)
+         * - 화면 반응(즉시 피드백)과 데이터 저장(서버 통신)을 완전히 분리합니다.
+         * - 불필요한 서버 호출을 막기 위해 제출 버튼 클릭 시 모든 활동을 한 번에 묶어 전송합니다.
+         * - 전송 실패 시 브라우저 localStorage에 임시 보관하여 나중에 재제출할 수 있습니다.
+         * ============================================================================ */
+        const PENDING_STORAGE_KEY = 'sansoo_pending_submissions_v1';
+
+        const LearningDataTracker = {
+            startTime: Date.now(),
+            exploredCases: new Set(), // 시뮬레이션에서 확인한 유형 (1, 2, 3)
+            realWorldAnswers: {},     // 실생활 3D 문제 응답 { 0: { selected, isCorrect }, ... }
+            quizRecords: {},          // 개념 퀴즈 응답 { 0: { attempts, solved, lastChoice, isCorrect }, ... }
+            isSubmitting: false,      // 중복 클릭 방지용 잠금 상태
+
             logCaseExplored(caseNumber) {
                 if (!caseNumber) return;
                 this.exploredCases.add(caseNumber);
-                this._debugPrint('유형 탐구 기록', {
-                    exploredCases: Array.from(this.exploredCases)
-                });
+                this.updateProgressPill();
             },
 
-            // 퀴즈 응답 기록
+            logRealWorldAttempt(sceneIndex, selectedOption, isCorrect) {
+                this.realWorldAnswers[sceneIndex] = {
+                    selected: selectedOption + 1,
+                    isCorrect: isCorrect
+                };
+                this.updateProgressPill();
+            },
+
             logQuizAttempt(questionIndex, selectedOption, isCorrect) {
                 if (!this.quizRecords[questionIndex]) {
-                    this.quizRecords[questionIndex] = { attempts: 0, solved: false, lastChoice: null };
+                    this.quizRecords[questionIndex] = { attempts: 0, solved: false, lastChoice: null, isCorrect: false };
                 }
                 this.quizRecords[questionIndex].attempts += 1;
-                this.quizRecords[questionIndex].lastChoice = selectedOption;
+                this.quizRecords[questionIndex].lastChoice = selectedOption + 1;
+                this.quizRecords[questionIndex].isCorrect = isCorrect;
                 if (isCorrect) {
                     this.quizRecords[questionIndex].solved = true;
                 }
-                this._debugPrint('퀴즈 풀이 기록', {
-                    questionIndex: questionIndex + 1,
-                    isCorrect,
-                    attempts: this.quizRecords[questionIndex].attempts,
-                    elapsedSeconds: Math.round((Date.now() - this.startTime) / 1000)
+                this.updateProgressPill();
+            },
+
+            updateProgressPill() {
+                const pill = document.getElementById('progress-pill');
+                if (!pill) return;
+                const realDone = Object.keys(this.realWorldAnswers).length;
+                const quizDone = Object.keys(this.quizRecords).length;
+                pill.textContent = `탐구 ${this.exploredCases.size}/3 · 실생활 ${realDone}/3 · 퀴즈 ${quizDone}/3`;
+            },
+
+            // 고유 제출 ID 생성 (서버 중복 기록 방지용)
+            generateSubmissionId() {
+                const timePart = Date.now().toString(36).toUpperCase();
+                const randPart = Math.random().toString(36).substring(2, 6).toUpperCase();
+                return `SUB-${timePart}-${randPart}`;
+            },
+
+            // 전송용 통합 데이터 객체 생성
+            buildPayload(studentCode) {
+                const casesArr = Array.from(this.exploredCases).sort().map(c => `경우${c}`);
+                const exploredCasesStr = casesArr.length > 0 ? casesArr.join(', ') : '미탐구';
+
+                let realCorrectCount = 0;
+                const realParts = [0, 1, 2].map(idx => {
+                    const rec = this.realWorldAnswers[idx];
+                    if (!rec) return `사례${idx + 1}:미응답`;
+                    if (rec.isCorrect) realCorrectCount++;
+                    return `사례${idx + 1}:${rec.isCorrect ? 'O' : 'X'}(${rec.selected}번)`;
                 });
-            },
 
-            // 추후 스프레드시트 전송을 위한 데이터 요약 포맷 반환 함수
-            exportSummaryPayload() {
+                let quizCorrectCount = 0;
+                const quizParts = [0, 1, 2].map(idx => {
+                    const rec = this.quizRecords[idx];
+                    if (!rec) return `${idx + 1}번:미응답`;
+                    if (rec.isCorrect) quizCorrectCount++;
+                    return `${idx + 1}번:${rec.isCorrect ? 'O' : 'X'}(${rec.lastChoice}번/${rec.attempts}회)`;
+                });
+
+                const durationSec = Math.round((Date.now() - this.startTime) / 1000);
+                const totalCorrect = realCorrectCount + quizCorrectCount;
+
                 return {
-                    sessionId: this.sessionId,
-                    exploredCases: Array.from(this.exploredCases),
-                    quizRecords: this.quizRecords,
-                    totalDurationSec: Math.round((Date.now() - this.startTime) / 1000),
-                    timestamp: new Date().toISOString()
+                    submissionId: this.generateSubmissionId(),
+                    studentCode: studentCode,
+                    activityName: '삼수선의 정리 3D 통합 학습',
+                    exploredCases: exploredCasesStr,
+                    realWorldSummary: realParts.join(', '),
+                    quizSummary: quizParts.join(', '),
+                    resultSummary: `정답 ${totalCorrect}/6 (실생활 ${realCorrectCount}/3, 퀴즈 ${quizCorrectCount}/3 · 소요 ${durationSec}초)`
                 };
-            },
-
-            _debugPrint(action, data) {
-                // 개발자 도구 콘솔에서 데이터 흐름을 확인할 수 있도록 출력 (학생 화면엔 방해되지 않음)
-                console.log(`[학습로그 - ${action}]`, data);
             }
         };
+
+        // 미전송 임시 보관함 관리 함수들
+        function getPendingQueue() {
+            try {
+                const raw = localStorage.getItem(PENDING_STORAGE_KEY);
+                return raw ? JSON.parse(raw) : [];
+            } catch (e) {
+                return [];
+            }
+        }
+
+        function savePendingQueue(queue) {
+            try {
+                localStorage.setItem(PENDING_STORAGE_KEY, JSON.stringify(queue));
+            } catch (e) {
+                console.error('임시 보관 실패:', e);
+            }
+            refreshPendingUI();
+        }
+
+        function addToPendingQueue(payload) {
+            const queue = getPendingQueue();
+            if (!queue.some(item => item.submissionId === payload.submissionId)) {
+                queue.push(payload);
+                savePendingQueue(queue);
+            }
+        }
+
+        function refreshPendingUI() {
+            const queue = getPendingQueue();
+            const btn = document.getElementById('btn-retry-pending');
+            const countSpan = document.getElementById('pending-count');
+            if (!btn || !countSpan) return;
+
+            if (queue.length > 0) {
+                countSpan.textContent = queue.length;
+                btn.classList.remove('hidden');
+            } else {
+                btn.classList.add('hidden');
+            }
+        }
+
+        function showSubmitStatus(type, message) {
+            const banner = document.getElementById('submit-status-banner');
+            const box = document.getElementById('submit-status-box');
+            banner.classList.remove('hidden');
+
+            if (type === 'success') {
+                box.className = 'p-3 rounded-xl text-xs sm:text-sm font-bold border bg-emerald-50 border-emerald-300 text-emerald-900';
+            } else if (type === 'warning') {
+                box.className = 'p-3 rounded-xl text-xs sm:text-sm font-bold border bg-amber-50 border-amber-300 text-amber-900';
+            } else {
+                box.className = 'p-3 rounded-xl text-xs sm:text-sm font-bold border bg-rose-50 border-rose-300 text-rose-900';
+            }
+            box.textContent = message;
+        }
+
+        // 서버로 실제 POST 전송 및 응답 검증 (no-cors 불투명 응답을 성공으로 처리하지 않음)
+        async function sendPayloadToServer(payload) {
+            if (!WEB_APP_URL || !WEB_APP_URL.startsWith('https://script.google.com/')) {
+                throw new Error('웹 앱 URL이 아직 연결되지 않았습니다. 선생님이 Apps Script 배포 후 WEB_APP_URL을 설정해야 합니다.');
+            }
+
+            // text/plain 헤더를 사용하면 CORS 사전 검사(Preflight) 없이 Apps Script 응답 본문을 직접 읽을 수 있음
+            const response = await fetch(WEB_APP_URL, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'text/plain;charset=utf-8'
+                },
+                body: JSON.stringify(payload)
+            });
+
+            if (!response.ok) {
+                throw new Error(`서버 응답 오류 (HTTP ${response.status})`);
+            }
+
+            const result = await response.json();
+            if (result && result.status === 'success') {
+                return result;
+            } else {
+                throw new Error((result && result.message) || '서버에서 저장 확인 응답을 받지 못했습니다.');
+            }
+        }
+
+        // [학습 결과 한 번에 제출하기] 버튼 클릭 핸들러
+        async function submitLearningResults() {
+            if (LearningDataTracker.isSubmitting) return; // 중복 클릭 방지
+
+            const codeInput = document.getElementById('student-code-input');
+            const studentCode = codeInput.value.trim();
+
+            if (!studentCode) {
+                showSubmitStatus('warning', '⚠️ 제출하기 전에 상단 입력칸에 [학생 식별 코드]를 먼저 입력해 주세요.');
+                codeInput.focus();
+                return;
+            }
+
+            const submitBtn = document.getElementById('btn-submit-all');
+            LearningDataTracker.isSubmitting = true;
+            submitBtn.disabled = true;
+            submitBtn.textContent = '저장 확인 중...';
+
+            const payload = LearningDataTracker.buildPayload(studentCode);
+
+            try {
+                const res = await sendPayloadToServer(payload);
+                const extraMsg = res.duplicate ? ' (이미 기록된 제출 건입니다)' : ` (저장 시각: ${res.savedAt || '확인됨'})`;
+                showSubmitStatus('success', `✅ [${studentCode}] 학습 기록이 구글 스프레드시트에 실제로 저장되었습니다!${extraMsg} · 제출ID: ${payload.submissionId}`);
+            } catch (err) {
+                // 통신 실패 시 미전송 데이터를 임시 보관함에 저장
+                addToPendingQueue(payload);
+                showSubmitStatus('error', `❌ 전송에 실패하여 기기에 임시 보관했습니다. 네트워크 확인 후 [미전송 기록 다시 제출]을 눌러주세요. (사유: ${err.message})`);
+            } finally {
+                LearningDataTracker.isSubmitting = false;
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '<span>학습 결과 한 번에 제출하기</span>';
+            }
+        }
+
+        // 임시 보관된 미전송 기록 일괄 재제출
+        async function retryPendingSubmissions() {
+            if (LearningDataTracker.isSubmitting) return;
+            const queue = getPendingQueue();
+            if (queue.length === 0) return;
+
+            const retryBtn = document.getElementById('btn-retry-pending');
+            LearningDataTracker.isSubmitting = true;
+            retryBtn.disabled = true;
+            retryBtn.textContent = '재전송 중...';
+
+            const remaining = [];
+            let successCount = 0;
+
+            for (const item of queue) {
+                try {
+                    await sendPayloadToServer(item);
+                    successCount++;
+                } catch (err) {
+                    remaining.push(item);
+                }
+            }
+
+            savePendingQueue(remaining);
+            LearningDataTracker.isSubmitting = false;
+            retryBtn.disabled = false;
+
+            if (remaining.length === 0) {
+                showSubmitStatus('success', `✅ 임시 보관되어 있던 미전송 기록 ${successCount}건이 모두 정상 저장되었습니다!`);
+            } else {
+                showSubmitStatus('error', `⚠️ ${successCount}건 저장 완료, ${remaining.length}건은 여전히 전송되지 못했습니다. 잠시 후 다시 시도해 주세요.`);
+            }
+        }
 
 
         /* ============================================================================
@@ -526,7 +757,7 @@
 
             const summaryMsg = document.getElementById('quiz-summary-msg');
             if (answeredCount === quizData.length) {
-                summaryMsg.innerHTML = `<span class="text-indigo-700 font-bold">학습 완료! 총 ${quizData.length}문제 중 ${correctCount}문제를 맞혔습니다.</span>`;
+                summaryMsg.innerHTML = `<span class="text-indigo-700 font-bold">학습 완료! 총 ${quizData.length}문제 중 ${correctCount}문제를 맞혔습니다. 상단의 [학습 결과 한 번에 제출하기]를 눌러 저장하세요!</span>`;
             } else {
                 summaryMsg.textContent = '모든 문항의 보기를 선택하면 즉시 정답과 해설이 표시됩니다.';
             }
@@ -644,7 +875,6 @@
             scene.add(triangleMesh);
 
             // 11. 직각 표시 기호(┐) 3개 생성
-            // (1) PO ⊥ α 직각 표시 (점 O 부근)
             rightAnglePO_Alpha = createRightAngleMark(
                 posO,
                 new THREE.Vector3(0, 1, 0),
@@ -652,7 +882,6 @@
                 0.28,
                 0x2563eb
             );
-            // (2) OH ⊥ l 직각 표시 (점 H 부근, 평면 α 위)
             rightAngleOH_L = createRightAngleMark(
                 posH,
                 new THREE.Vector3(0, 0, -1),
@@ -660,7 +889,6 @@
                 0.28,
                 0x2563eb
             );
-            // (3) PH ⊥ l 직각 표시 (점 H 부근, 비스듬한 평면 위)
             const dirHP = new THREE.Vector3().subVectors(posP, posH).normalize();
             rightAnglePH_L = createRightAngleMark(
                 posH,
@@ -671,15 +899,12 @@
             );
             scene.add(rightAnglePO_Alpha, rightAngleOH_L, rightAnglePH_L);
 
-            // 창 크기 변경 대응
             window.addEventListener('resize', onWindowResize);
 
-            // 초기 상태는 '경우 ①' 선택으로 시작하여 학생이 바로 입체 구조를 볼 수 있게 함
             selectCase(1);
             animate();
         }
 
-        // 두 점을 잇는 3D 원기둥 선분 생성 도우미
         function createCylinderLine(p1, p2, radius, colorHex) {
             const dir = new THREE.Vector3().subVectors(p2, p1);
             const len = dir.length();
@@ -691,11 +916,9 @@
             return mesh;
         }
 
-        // 기존 원기둥 선분의 양 끝점 위치 업데이트
         function updateCylinderLine(mesh, p1, p2) {
             const dir = new THREE.Vector3().subVectors(p2, p1);
             const len = dir.length();
-            mesh.scale.set(1, len, 1); // 초기 길이를 1로 만들기 위해 아래처럼 재설정
             mesh.geometry.dispose();
             mesh.geometry = new THREE.CylinderGeometry(0.032, 0.032, len, 12);
             mesh.scale.set(1, 1, 1);
@@ -703,7 +926,6 @@
             mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
         }
 
-        // 점 표시용 구체 생성
         function createPointSphere(pos, colorHex) {
             const geo = new THREE.SphereGeometry(0.085, 20, 20);
             const mat = new THREE.MeshPhongMaterial({ color: colorHex });
@@ -712,7 +934,6 @@
             return mesh;
         }
 
-        // 직각 기호(┐) 선분 생성 도우미
         function createRightAngleMark(corner, dir1, dir2, size, colorHex) {
             const pA = corner.clone().addScaledVector(dir1, size);
             const pB = corner.clone().addScaledVector(dir1, size).addScaledVector(dir2, size);
@@ -723,24 +944,20 @@
             return new THREE.Line(geo, mat);
         }
 
-        // 점 H 슬라이더 이동 시 도형 실시간 변형
         function updateHPosition(val) {
             const offsetX = parseFloat(val);
             posH.set(posO.x + offsetX, 0, lineLZ);
             pointH.position.copy(posH);
 
-            // 선분 OH, PH 업데이트
             updateCylinderLine(lineOH, posO, posH);
             updateCylinderLine(linePH, posP, posH);
 
-            // 삼각형 면 꼭짓점 업데이트
             const positions = triangleMesh.geometry.attributes.position.array;
             positions[6] = posH.x;
             positions[7] = posH.y;
             positions[8] = posH.z;
             triangleMesh.geometry.attributes.position.needsUpdate = true;
 
-            // 수직이 깨졌는지 확인하여 직각 기호 위치 갱신
             const isPerpendicular = Math.abs(offsetX) < 0.05;
             if (isPerpendicular) {
                 rightAngleOH_L.position.set(0, 0, 0);
@@ -749,17 +966,14 @@
             updateVisuals(isPerpendicular);
         }
 
-        // 카메라 시점 프리셋 이동
         function setCameraView(mode) {
             if (mode === 'default') {
                 camera.position.set(4.5, 3.8, 5.2);
                 controls.target.set(-0.3, 0.8, 0.5);
             } else if (mode === 'top') {
-                // 위에서 내려다보기 (평면 α 위에서 OH ⊥ l 확인용)
                 camera.position.set(-0.3, 7.2, 0.51);
                 controls.target.set(-0.3, 0, 0.5);
             } else if (mode === 'front') {
-                // 정면(오른쪽 측면)에서 보기 (△POH가 직각삼각형임을 확인용)
                 camera.position.set(5.5, 1.3, 0.5);
                 controls.target.set(-0.8, 1.0, 0.5);
             }
@@ -770,7 +984,6 @@
          * [영역 4] 삼수선의 정리 논리 상태 제어 (가정 2개 -> 결론 1개 도출)
          * ============================================================================ */
         function selectCase(caseNum) {
-            // 슬라이더가 움직여 있었다면 수직 위치(0)로 복원
             document.getElementById('slider-h').value = 0;
             posH.set(posO.x, 0, lineLZ);
             pointH.position.copy(posH);
@@ -782,11 +995,11 @@
 
             activeCase = caseNum;
             if (caseNum === 1) {
-                selectedConditions = [1, 2]; // 가정: PO⊥α (1), OH⊥l (2) -> 결론: PH⊥l (3)
+                selectedConditions = [1, 2];
             } else if (caseNum === 2) {
-                selectedConditions = [1, 3]; // 가정: PO⊥α (1), PH⊥l (3) -> 결론: OH⊥l (2)
+                selectedConditions = [1, 3];
             } else if (caseNum === 3) {
-                selectedConditions = [2, 3]; // 가정: OH⊥l (2), PH⊥l (3) (+PO⊥OH) -> 결론: PO⊥α (1)
+                selectedConditions = [2, 3];
             }
 
             LearningDataTracker.logCaseExplored(caseNum);
@@ -804,12 +1017,11 @@
                 selectedConditions.splice(idx, 1);
             } else {
                 if (selectedConditions.length >= 2) {
-                    selectedConditions.shift(); // 가장 먼저 선택한 조건을 빼고 새 조건 추가
+                    selectedConditions.shift();
                 }
                 selectedConditions.push(condId);
             }
 
-            // 선택된 조합이 어떤 Case에 해당하는지 판별
             if (selectedConditions.length === 2) {
                 const has1 = selectedConditions.includes(1);
                 const has2 = selectedConditions.includes(2);
@@ -832,7 +1044,6 @@
         }
 
         function updateUIState() {
-            // 1. 상단 Case 버튼 스타일 업데이트
             [1, 2, 3].forEach(num => {
                 const btn = document.getElementById(`btn-case${num}`);
                 if (activeCase === num) {
@@ -842,7 +1053,6 @@
                 }
             });
 
-            // 2. 세 가지 조건 카드 스타일 업데이트 (가정=파랑, 결론=빨강)
             const conclusionId = (selectedConditions.length === 2)
                 ? [1, 2, 3].find(id => !selectedConditions.includes(id))
                 : null;
@@ -852,12 +1062,10 @@
                 const badge = document.getElementById(`badge-${id}`);
 
                 if (selectedConditions.includes(id)) {
-                    // 가정으로 선택된 조건 (파란색)
                     box.className = 'p-3.5 rounded-xl border-2 border-blue-500 bg-blue-50/70 cursor-pointer transition flex items-center justify-between';
                     badge.className = 'px-2.5 py-1 rounded-full text-xs font-bold bg-blue-600 text-white';
                     badge.textContent = '가정 (주어짐)';
                 } else if (id === conclusionId) {
-                    // 자동으로 도출되는 결론 조건 (빨간색)
                     box.className = 'p-3.5 rounded-xl border-2 border-rose-500 bg-rose-50/80 cursor-pointer transition flex items-center justify-between shadow-sm';
                     badge.className = 'px-2.5 py-1 rounded-full text-xs font-bold bg-rose-600 text-white animate-pulse';
                     badge.textContent = '결론 (수직 성립!)';
@@ -868,7 +1076,6 @@
                 }
             });
 
-            // 경우 3 안내 문구 표시 여부
             const case3Note = document.getElementById('case3-note');
             if (activeCase === 3) {
                 case3Note.classList.remove('hidden');
@@ -876,7 +1083,6 @@
                 case3Note.classList.add('hidden');
             }
 
-            // 3. 해설 카드 내용 업데이트
             const expTitle = document.getElementById('exp-title');
             const expDesc = document.getElementById('exp-desc');
 
@@ -897,14 +1103,11 @@
             updateVisuals(true);
         }
 
-        // 3D 도형의 선 색상 및 직각 기호 표시 업데이트
         function updateVisuals(isHAligned = true) {
             if (!scene) return;
 
-            // 삼각형 면 보이기/숨기기
             triangleMesh.visible = document.getElementById('toggle-triangle').checked;
 
-            // 만약 슬라이더로 점 H를 수직 위치에서 벗어나게 움직였다면 수직 기호 숨김
             if (!isHAligned) {
                 rightAngleOH_L.visible = false;
                 rightAnglePH_L.visible = false;
@@ -918,33 +1121,26 @@
                 ? [1, 2, 3].find(id => !selectedConditions.includes(id))
                 : null;
 
-            // 조건 1 (PO ⊥ α) 시각화
             updateConditionVisual(1, linePO, rightAnglePO_Alpha, conclusionId);
-            // 조건 2 (OH ⊥ l) 시각화
             updateConditionVisual(2, lineOH, rightAngleOH_L, conclusionId);
-            // 조건 3 (PH ⊥ l) 시각화
             updateConditionVisual(3, linePH, rightAnglePH_L, conclusionId);
         }
 
         function updateConditionVisual(condId, lineMesh, rightAngleObj, conclusionId) {
             if (selectedConditions.includes(condId)) {
-                // 가정(파랑)
                 lineMesh.material.color.setHex(0x2563eb);
                 rightAngleObj.material.color.setHex(0x2563eb);
                 rightAngleObj.visible = true;
             } else if (condId === conclusionId) {
-                // 결론(빨강)
                 lineMesh.material.color.setHex(0xe11d48);
                 rightAngleObj.material.color.setHex(0xe11d48);
                 rightAngleObj.visible = true;
             } else {
-                // 미선택(회색)
                 lineMesh.material.color.setHex(0x64748b);
                 rightAngleObj.visible = false;
             }
         }
 
-        // 3D 공간의 좌표를 2D 화면 좌표로 변환해 HTML 라벨(점 P, O, H 등) 위치 맞추기
         function updateLabels() {
             const container = document.getElementById('canvas-container');
             const width = container.clientWidth;
@@ -962,7 +1158,6 @@
                 const el = document.getElementById(item.id);
                 const projected = item.pos.clone().project(camera);
 
-                // 카메라 뒤쪽에 있으면 숨김
                 if (projected.z > 1) {
                     el.style.opacity = '0';
                 } else {
@@ -997,7 +1192,7 @@
         }
 
         /* ============================================================================
-         * [영역 5] 실생활 3D 탐구 문제 시뮬레이션 엔진 (수식 없이 시각적 관찰 중심)
+         * [영역 5] 실생활 3D 탐구 문제 시뮬레이션 엔진
          * ============================================================================ */
         let realInitialized = false;
         let realScene, realCamera, realRenderer, realControls;
@@ -1091,7 +1286,6 @@
             currentRealIdx = idx;
             const prob = realWorldProblems[idx];
 
-            // 상단 사례 버튼 활성화 디자인
             [0, 1, 2].forEach(i => {
                 const btn = document.getElementById(`real-btn-${i}`);
                 if (i === idx) {
@@ -1101,19 +1295,16 @@
                 }
             });
 
-            // 문제 텍스트 업데이트
             document.getElementById('real-tag').textContent = prob.tag;
             document.getElementById('real-title').textContent = prob.title;
             document.getElementById('real-story').textContent = prob.story;
             document.getElementById('real-question').textContent = prob.question;
 
-            // 라벨 이름 업데이트
             document.getElementById('rlabel-P').textContent = prob.labels.P;
             document.getElementById('rlabel-O').textContent = prob.labels.O;
             document.getElementById('rlabel-H').textContent = prob.labels.H;
             document.getElementById('rlabel-l').textContent = prob.labels.l;
 
-            // 보기 버튼 생성
             const optContainer = document.getElementById('real-options');
             optContainer.innerHTML = '';
             const fbBox = document.getElementById('real-feedback');
@@ -1127,11 +1318,9 @@
                 optContainer.appendChild(btn);
             });
 
-            // 기존 3D 오브젝트 비우기
             while (realObjectsGroup.children.length > 0) realObjectsGroup.remove(realObjectsGroup.children[0]);
             while (realHintGroup.children.length > 0) realHintGroup.remove(realHintGroup.children[0]);
 
-            // 공통 바닥 평면 α
             const floorGeo = new THREE.BoxGeometry(7.2, 0.12, 6.2);
             const floorMat = new THREE.MeshPhongMaterial({ color: idx === 1 ? 0xd97706 : 0xcbd5e1, transparent: true, opacity: idx === 1 ? 0.35 : 0.55 });
             const floorMesh = new THREE.Mesh(floorGeo, floorMat);
@@ -1142,17 +1331,14 @@
             const pP = new THREE.Vector3(-0.6, 2.3, -0.6);
             const pH = new THREE.Vector3(-0.6, 0, 1.6);
 
-            // 직선 l (처마선 / 사이드라인 / 벽 모서리)
             const lineMesh = createCylinderLine(new THREE.Vector3(-3.3, 0.02, 1.6), new THREE.Vector3(3.3, 0.02, 1.6), 0.045, 0xf59e0b);
             realObjectsGroup.add(lineMesh);
 
             if (idx === 0) {
-                // [사례 1] 건축 지붕 빗물받이: 반투명 경사 지붕판 + 강철 기둥 PO + 빗물받이 레일 PH
                 const pillar = createCylinderLine(pO, pP, 0.08, 0x334155);
                 const baseLine = createCylinderLine(pO, pH, 0.035, 0x2563eb);
                 const gutterRail = createCylinderLine(pP, pH, 0.06, 0xe11d48);
 
-                // 반투명 지붕 슬래브 표현
                 const roofLen = pP.distanceTo(pH);
                 const roofGeo = new THREE.BoxGeometry(5.6, 0.06, roofLen + 0.3);
                 const roofMat = new THREE.MeshPhongMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.25 });
@@ -1163,7 +1349,6 @@
 
                 realObjectsGroup.add(pillar, baseLine, gutterRail, roofMesh);
             } else if (idx === 1) {
-                // [사례 2] 체육관 조명과 안전 와이어: 스포트라이트 기구 + 바닥 테이프 + 강철 와이어
                 const stand = createCylinderLine(pO, pP, 0.05, 0x64748b);
                 const lampHead = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.4, 16), new THREE.MeshPhongMaterial({ color: 0x1e293b }));
                 lampHead.position.copy(pP);
@@ -1173,18 +1358,15 @@
                 const wire = createCylinderLine(pP, pH, 0.028, 0xe11d48);
                 realObjectsGroup.add(stand, lampHead, floorTape, wire);
             } else {
-                // [사례 3] 벽면 사다리: 수직 유리벽(z = 1.6 뒤쪽) + 사다리 양쪽 레일과 발판
                 const wallGeo = new THREE.BoxGeometry(7.2, 3.0, 0.12);
                 const wallMat = new THREE.MeshPhongMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.35 });
                 const wallMesh = new THREE.Mesh(wallGeo, wallMat);
                 wallMesh.position.set(0, 1.5, 1.68);
 
-                // 사다리 기둥(PO), 바닥선(OH), 벽면 투영선(PH)
                 const ladderPole = createCylinderLine(pO, pP, 0.06, 0x0f172a);
                 const floorProj = createCylinderLine(pO, pH, 0.04, 0x2563eb);
                 const wallProj = createCylinderLine(pP, pH, 0.045, 0xe11d48);
 
-                // 사다리 가로 발판 장식
                 for (let step = 0.3; step < 2.2; step += 0.35) {
                     const rung = createCylinderLine(
                         new THREE.Vector3(pO.x - 0.25, step, pO.z),
@@ -1196,14 +1378,12 @@
                 realObjectsGroup.add(wallMesh, ladderPole, floorProj, wallProj);
             }
 
-            // 세 점(P, O, H) 구체 추가
             realObjectsGroup.add(
                 createPointSphere(pP, 0xe11d48),
                 createPointSphere(pO, 0x2563eb),
                 createPointSphere(pH, 0x059669)
             );
 
-            // 직각 보조 기호(힌트 그룹) 생성
             const mark1 = createRightAngleMark(pO, new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), 0.3, 0x2563eb);
             const mark2 = createRightAngleMark(pH, new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0), 0.3, 0x2563eb);
             const dirHP = new THREE.Vector3().subVectors(pP, pH).normalize();
@@ -1221,6 +1401,11 @@
             };
 
             setRealCamera('default');
+
+            // 이전에 답한 기록이 있으면 복원 표시
+            if (LearningDataTracker.realWorldAnswers[idx]) {
+                checkRealAnswer(LearningDataTracker.realWorldAnswers[idx].selected - 1);
+            }
         }
 
         function checkRealAnswer(selectedIdx) {
@@ -1238,7 +1423,6 @@
                 }
             });
 
-            // 정답을 맞히면 3D 화면의 직각 보조 기호도 자동으로 켜서 눈으로 확인시켜 줌
             document.getElementById('toggle-real-hint').checked = true;
             realHintGroup.visible = true;
 
@@ -1247,7 +1431,7 @@
             fbBox.className = `mt-4 p-4 rounded-xl text-sm leading-relaxed ${isCorrect ? 'bg-emerald-100/80 text-emerald-900 border border-emerald-300' : 'bg-rose-100/80 text-rose-900 border border-rose-300'}`;
             fbBox.innerHTML = `<div class="font-bold mb-1">${isCorrect ? '✅ 정확한 관찰입니다!' : '❌ 3D 모델을 조금 더 돌려보며 다시 생각해 보세요!'}</div><div>${prob.explanation}</div>`;
 
-            LearningDataTracker._debugPrint('실생활 탐구 풀이', { sceneIndex: currentRealIdx + 1, isCorrect });
+            LearningDataTracker.logRealWorldAttempt(currentRealIdx, selectedIdx, isCorrect);
         }
 
         function toggleRealGeometryHint() {
@@ -1299,10 +1483,11 @@
             realRenderer.setSize(container.clientWidth, container.clientHeight);
         }
 
-        // 페이지 로드 시 3D 엔진 및 퀴즈 초기화
+        // 페이지 로드 시 3D 엔진, 퀴즈, 미전송 임시 보관함 UI 초기화
         window.onload = function () {
             init3D();
             renderQuiz();
+            refreshPendingUI();
         };
     </script>
 </body>
